@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>DrugSetu API Tester</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151e31;--line:#2b3953;--text:#eef3ff;--muted:#aab7cc;--blue:#3478e5}
+*{box-sizing:border-box}body{margin:0;padding:14px;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,Arial,sans-serif}
+main{max-width:850px;margin:auto}h1{font-size:24px;margin:4px 0}.intro,.note{color:var(--muted)}.intro{margin:0 0 16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:15px;margin:13px 0}h2{font-size:18px;margin:0 0 12px}
+label{display:block;font-weight:650;margin:12px 0 6px}input,select,button{width:100%;min-height:47px;border:1px solid var(--line);border-radius:9px;padding:11px 12px;background:#0b1427;color:var(--text);font:inherit}
+button{background:var(--blue);border:0;font-weight:700;margin-top:12px;cursor:pointer}.alt{background:#2a3955}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.note{font-size:12px}.warn{color:#facc15}
+#status{padding:11px;border:1px solid var(--line);border-radius:9px;margin:8px 0;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#070c17;padding:13px;border-radius:9px;max-height:55vh;overflow:auto;font-size:12px}
+@media(max-width:520px){body{padding:10px}.grid{grid-template-columns:1fr}.card{padding:12px}}
+</style>
+</head>
+<body>
+<main>
+<h1>DrugSetu API Tester</h1>
+<p class="intro">GitHub Pages frontend for testing your DrugSetu products API through your own PHP backend.</p>
+
+<section class="card">
+<h2>Backend connection</h2>
+<label for="backend">Your deployed PHP backend URL</label>
+<input id="backend" type="url" placeholder="https://yourdomain.com/api.php?action=api">
+<p class="note warn">GitHub Pages cannot run PHP. Deploy the PHP proxy separately on PHP-enabled hosting, then paste its URL here. Do not paste your DrugSetu API key into GitHub source code.</p>
+<label for="apiKey">DrugSetu publishable API key</label>
+<input id="apiKey" type="password" autocomplete="off" placeholder="Paste your ds_pk_... key">
+</section>
+
+<section class="card">
+<h2>Search products</h2>
+<label for="term">Medicine / product name</label>
+<input id="term" placeholder="Example: Dolo 650">
+<div class="grid">
+<div><label for="queryParam">Search parameter</label><input id="queryParam" value="q"></div>
+<div><label for="searchType">Product type</label><select id="searchType"><option value="">All types</option><option value="drug">drug</option><option value="non-med">non-med</option></select></div>
+</div>
+<button id="searchBtn">Search medicine</button>
+<p class="note">GET /v1/products/search. Confirm the exact query parameter in DrugSetu documentation; “q” is only a default.</p>
+</section>
+
+<section class="card">
+<h2>List approved products</h2>
+<div class="grid">
+<div><label for="limit">Page size (1–200)</label><input id="limit" type="number" min="1" max="200" value="20"></div>
+<div><label for="listType">Product type</label><select id="listType"><option value="">All types</option><option value="drug">drug</option><option value="non-med">non-med</option></select></div>
+</div>
+<button id="listBtn" class="alt">List first page</button>
+<button id="nextBtn" class="alt" disabled>Load next page</button>
+<p class="note">GET /v1/products with cursor pagination.</p>
+</section>
+
+<section class="card">
+<h2>Get product by ID</h2>
+<label for="productId">Product ID</label>
+<input id="productId" placeholder="Paste an actual product ID from the response">
+<button id="detailBtn" class="alt">Get product details</button>
+</section>
+
+<section class="card">
+<h2>API response</h2>
+<div id="status">Waiting for request.</div>
+<pre id="output">Response will appear here.</pre>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+let nextCursor = null;
+
+function status(message, error=false) {
+  el('status').textContent = message;
+  el('status').style.borderColor = error ? '#ef4444' : '#2b3953';
+}
+
+async function callBackend(payload) {
+  const endpoint = el('backend').value.trim();
+  const key = el('apiKey').value.trim();
+  if (!endpoint) return status('Enter your deployed PHP backend URL.', true);
+  if (!key) return status('Enter your DrugSetu publishable API key.', true);
+
+  status('Calling your PHP backend…');
+  el('output').textContent = 'Loading…';
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json','Accept':'application/json'},
+      body: JSON.stringify({...payload, api_key:key})
+    });
+    const raw = await response.text();
+    let result;
+    try { result = JSON.parse(raw); }
+    catch { throw new Error('Backend did not return JSON: ' + raw.slice(0,400)); }
+
+    if (!response.ok || result.error) {
+      status('Backend error: ' + (result.error || response.statusText), true);
+      el('output').textContent = JSON.stringify(result,null,2);
+      return null;
+    }
+    status('DrugSetu HTTP status: ' + result.upstream_http_status +
+      (result.success ? ' — success' : ' — API error'), !result.success);
+    el('output').textContent = JSON.stringify(result.data,null,2);
+    return result;
+  } catch (err) {
+    status('Request failed: ' + err.message, true);
+    el('output').textContent = err.message +
+      '\n\nCheck that the PHP backend is deployed, its URL is correct, and it allows requests from your GitHub Pages origin (CORS).';
+    return null;
+  }
+}
+
+el('searchBtn').addEventListener('click', async () => {
+  const term = el('term').value.trim();
+  const queryParam = el('queryParam').value.trim();
+  if (!term) return status('Enter a medicine name.',true);
+  if (!queryParam) return status('Enter the search parameter from DrugSetu docs.',true);
+  nextCursor = null;
+  await callBackend({api_action:'search',term,query_param:queryParam,type:el('searchType').value});
+});
+
+el('listBtn').addEventListener('click', async () => {
+  const limit = Math.max(1,Math.min(200,Number(el('limit').value)||20));
+  const result = await callBackend({api_action:'list',limit,type:el('listType').value});
+  const data = result && result.data;
+  nextCursor = data && typeof data === 'object' ? (data.next_cursor || data.data?.next_cursor || null) : null;
+  el('nextBtn').disabled = !nextCursor;
+});
+
+el('nextBtn').addEventListener('click', async () => {
+  if (!nextCursor) return;
+  const limit = Math.max(1,Math.min(200,Number(el('limit').value)||20));
+  const result = await callBackend({api_action:'list',limit,cursor:nextCursor,type:el('listType').value});
+  const data = result && result.data;
+  nextCursor = data && typeof data === 'object' ? (data.next_cursor || data.data?.next_cursor || null) : null;
+  el('nextBtn').disabled = !nextCursor;
+});
+
+el('detailBtn').addEventListener('click', async () => {
+  const productId = el('productId').value.trim();
+  if (!productId) return status('Enter an actual product ID.',true);
+  await callBackend({api_action:'detail',product_id:productId});
+});
+</script>
+</body>
+</html>
